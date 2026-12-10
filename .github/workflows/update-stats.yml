@@ -1,8 +1,13 @@
 name: Update review stats
 on:
   schedule:
-    - cron: '17 */6 * * *'   # 6時間ごと (JST 02:17/08:17/14:17/20:17ごろ。GitHub都合で遅れることあり)
+    - cron: '17 */6 * * *'   # UTC 00/06/12/18時17分 = JST 09:17/15:17/21:17/03:17ごろ（GitHub都合で遅延・欠落あり）
   workflow_dispatch:
+    inputs:
+      accept_count_change:
+        description: '件数の急増減(-5%超/+30%超)を今回だけ受け入れる'
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -13,12 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Fetch public Rakuten review summary (no credentials)
         id: fetch
         run: python3 scripts/update_stats.py
         continue-on-error: true
-      - name: Validate (allowlist)
+        env:
+          ACCEPT_COUNT_CHANGE: ${{ inputs.accept_count_change }}
+      - name: Validate before commit (allowlist + values)
         run: python3 scripts/validate.py
       - name: Commit if changed
         run: |
@@ -26,6 +33,6 @@ jobs:
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
           git add stats.json
           if git diff --cached --quiet; then echo "no change"; else git commit -m "update stats $(date -u +%FT%TZ)" && git push; fi
-      - name: Fail run if fetch failed (sends GitHub failure notification)
+      - name: Fail run if fetch failed (GitHub failure notification)
         if: steps.fetch.outcome == 'failure'
         run: exit 1

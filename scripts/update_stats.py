@@ -3,11 +3,14 @@
 
 - 認証情報は使わない（公開ページのみ）。
 - 書き出すのは products.<key>.rating / count / updatedAt と最上位の updatedAt だけ。
-- 取得や検証に失敗した商品は前回値を残し、その商品の updatedAt も更新しない。
-  （表示側は updatedAt が古ければ件数を隠す。古い値を「最新」に見せない）
-- 全商品が失敗したら終了コード 1（Actions の失敗通知が飛ぶ）。
+- 取得・検証に失敗した商品は前回値を残し、その商品の updatedAt は更新しない
+  （表示側は updatedAt が7日より古いと件数を隠す。古い値を最新に見せない）。
+- 件数が前回より5%超減る、または30%超増えるときは異常として採用しない。
+  正当な変動は workflow_dispatch の accept_count_change=true で1回だけ受け入れる。
+- 1商品でも失敗したら終了コード 1（Actions の失敗通知）。
 """
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -17,9 +20,9 @@ from pathlib import Path
 SHOP_ID = "437323"
 PRODUCTS = {"sh-j001": "10000000", "sh-j002": "10000004"}
 OUT = Path(__file__).resolve().parent.parent / "stats.json"
-UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-MAX_DROP_RATIO = 0.05  # 件数が前回より5%超減ったら異常として採用しない
+UA = "shojiki-review-stats/1.0 (+https://github.com/eda0825-spec/shojiki-review-stats)"
+MAX_DROP, MAX_RISE = 0.05, 0.30
+ACCEPT = os.environ.get("ACCEPT_COUNT_CHANGE", "") == "true"
 
 
 def now_iso():
@@ -34,6 +37,8 @@ def get(url):
 
 def fetch(item_number):
     raw = get(f"https://review.rakuten.co.jp/item/1/{SHOP_ID}_{item_number}/1.1/")
+    if f"{SHOP_ID}_{item_number}" not in raw and item_number not in raw:
+        raise RuntimeError("page does not reference the expected item")
     m = re.search(r'"reviewRatings"\s*:\s*\{[^{}]*?"average"\s*:\s*([0-9.]+)[^{}]*?"totalCount"\s*:\s*([0-9]+)', raw)
     if not m:
         raise RuntimeError("reviewRatings not found")
@@ -45,29 +50,28 @@ def fetch(item_number):
 
 def main():
     old = {}
-    if OUT.exists():
-        try:
-            old = json.loads(OUT.read_text(encoding="utf-8")).get("products", {})
-        except Exception:
-            old = {}
+    try:
+        old = json.loads(OUT.read_text(encoding="utf-8")).get("products", {}) if OUT.exists() else {}
+    except Exception as e:
+        print(f"WARN previous stats unreadable: {e}", file=sys.stderr)
     products, ok = {}, 0
     for key, num in PRODUCTS.items():
-        prev = old.get(key)
+        prev = old.get(key) if isinstance(old.get(key), dict) else None
         try:
             rating, count = fetch(num)
-            if prev and isinstance(prev.get("count"), int) and count < prev["count"] * (1 - MAX_DROP_RATIO):
-                raise RuntimeError(f"count dropped {prev['count']} -> {count}")
+            pc = prev.get("count") if prev else None
+            if type(pc) is int and not ACCEPT and (count < pc * (1 - MAX_DROP) or count > pc * (1 + MAX_RISE)):
+                raise RuntimeError(f"count change out of range {pc} -> {count} (rerun with accept_count_change=true if genuine)")
             products[key] = {"rating": rating, "count": count, "updatedAt": now_iso()}
             ok += 1
             print(f"OK {key}: {rating} / {count}")
         except Exception as e:
             print(f"WARN {key}: {e}", file=sys.stderr)
-            if prev:
-                products[key] = {k: prev[k] for k in ("rating", "count", "updatedAt") if k in prev}
+            if prev and all(k in prev for k in ("rating", "count", "updatedAt")):
+                products[key] = {k: prev[k] for k in ("rating", "count", "updatedAt")}
     if not products:
         print("ERROR: no data", file=sys.stderr)
         return 1
-    # 最上位の updatedAt は「最も古い商品」の時刻。どれか1つでも古ければ古いと分かるようにする
     out = {"updatedAt": min(p["updatedAt"] for p in products.values()), "products": products}
     OUT.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0 if ok == len(PRODUCTS) else 1
