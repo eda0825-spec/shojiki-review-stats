@@ -1,15 +1,15 @@
 {
-  "updatedAt": "2026-12-10T02:41:56Z",
+  "updatedAt": "2026-12-11T14:58:05Z",
   "products": {
     "sh-j001": {
       "rating": 4.56,
-      "count": 2216,
-      "updatedAt": "2026-12-10T02:41:56Z"
+      "count": 2256,
+      "updatedAt": "2026-12-11T14:58:05Z"
     },
     "sh-j002": {
       "rating": 4.59,
-      "count": 1047,
-      "updatedAt": "2026-12-10T02:41:58Z"
+      "count": 1061,
+      "updatedAt": "2026-12-11T14:58:07Z"
     }
   }
 }
